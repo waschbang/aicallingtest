@@ -181,6 +181,21 @@ export async function postWebhook(req, res) {
 
           await new Promise(resolve => setTimeout(resolve, 2000));
 
+          try {
+            const channelId = originateResponse.data?.id;
+            if (channelId) {
+              const status = await axios.get(`${ASTERISK_ARI_URL}/channels/${channelId}`, {
+                auth: { username: ASTERISK_ARI_USER, password: ASTERISK_ARI_PASS },
+                timeout: 15000,
+              });
+              console.log('📡 Channel state:', status.data?.state);
+            } else {
+              console.warn('⚠️  Could not read channel id from originateResponse');
+            }
+          } catch (e) {
+            console.warn('⚠️  Failed to fetch channel state:', e?.message || e);
+          }
+
           // Step 2: Generate SDP answer for WhatsApp
           if (!RTCPeerConnection || !RTCSessionDescription) {
             console.warn('⚠️  WebRTC not available, returning basic response');
