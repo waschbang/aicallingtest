@@ -150,19 +150,21 @@ export async function postWebhook(req, res) {
         console.log('🔄 Processing incoming WhatsApp call...');
 
         try {
-          // Step 1: Tell Asterisk to originate call to Vapi
+          // Step 1: Tell Asterisk to originate call to Vapi via DIALPLAN (not Stasis app)
           console.log('📞 Triggering Asterisk to call Vapi...');
           
           const originateResponse = await axios.post(
             `${ASTERISK_ARI_URL}/channels`,
             {
-              endpoint: `Local/s@from-whatsapp`,
-              app: 'whatsapp-vapi-bridge',
-              appArgs: `callId=${inboundCallId},from=${callerNumber}`,
+              endpoint: 'Local/s@from-whatsapp',
+              extension: 's',
+              context: 'from-whatsapp',
+              priority: 1,
               callerId: callerNumber,
               variables: {
                 WHATSAPP_CALL_ID: inboundCallId,
-                CALLER_NUMBER: callerNumber
+                CALLER_NUMBER: callerNumber,
+                WHATSAPP_SDP_OFFER: sessionSdp.substring(0, 500) + '...'
               }
             },
             {
@@ -170,11 +172,14 @@ export async function postWebhook(req, res) {
                 'Authorization': `Basic ${ASTERISK_AUTH}`,
                 'Content-Type': 'application/json'
               },
-              timeout: 10000
+              timeout: 15000
             }
           );
 
           console.log('✅ Asterisk channel created:', originateResponse.data?.id);
+          console.log('🔗 Channel URI:', originateResponse.data?.channel?.name);
+
+          await new Promise(resolve => setTimeout(resolve, 2000));
 
           // Step 2: Generate SDP answer for WhatsApp
           if (!RTCPeerConnection || !RTCSessionDescription) {
