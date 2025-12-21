@@ -17,7 +17,8 @@ try {
 const pcStore = new Map();
 
 // ===== CONFIGURATION =====
-const JANUS_SERVER = 'http://localhost:8089/janus';
+// const JANUS_SERVER = 'http://localhost:8089/janus';
+const JANUS_SERVER = 'http://3.108.237.114:8089/janus';
 const ASTERISK_SIP = 'sip:172.31.1.192:5060';
 const VAPI_EXTENSION = 'mywhatsappbot'; // From pjsip.conf
 
