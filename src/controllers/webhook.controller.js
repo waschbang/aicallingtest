@@ -106,6 +106,7 @@ async function registerToAsterisk(callId, sessionId, handleId) {
   return true;
 }
 
+
 async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
   console.log(`[${callId}] 📞 Making call via Janus to Asterisk (then Vapi)...`);
   console.log(`[${callId}] 📍 Target: sip:${VAPI_EXTENSION}@${ASTERISK_HOST}:5060 (dialplan forwards to Vapi)`);
@@ -115,7 +116,7 @@ async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
     transaction: randomString(),
     body: {
       request: 'call',
-      uri: `sip:${VAPI_EXTENSION}@${ASTERISK_HOST}:5060`  // Local ext 's' @ Asterisk
+      uri: `sip:${VAPI_EXTENSION}@${ASTERISK_HOST}:5060`  // Now public IP
     },
     jsep: {
       type: 'offer',
@@ -125,9 +126,9 @@ async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
   
   console.log(`[${callId}] 📤 Call to Asterisk initiated (${response.data.janus}), waiting for Vapi answer...`);
   
-  // More attempts (50 * 300ms = 15s) for full chain (Janus→Asterisk→Vapi)
+  // Increase to 60 attempts (18s) for NAT/delays
   let attempts = 0;
-  const maxAttempts = 50;
+  const maxAttempts = 60;
   
   while (attempts < maxAttempts) {
     const event = await pollJanusEvent(sessionId, 500);
@@ -154,10 +155,9 @@ async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
     await new Promise(r => setTimeout(r, 300));
   }
   
-  console.error(`[${callId}] ❌ No answer after ${maxAttempts * 0.3}s (check Asterisk logs)`);
+  console.error(`[${callId}] ❌ No answer after ${maxAttempts * 0.3}s (check Asterisk firewall/NAT)`);
   throw new Error(`Call timeout - no answer from Vapi via Asterisk after ${maxAttempts * 0.3}s`);
 }
-
 async function hangupJanusCall(callId, sessionId, handleId) {
   console.log(`[${callId}] 📴 Hanging up Janus call...`);
   
