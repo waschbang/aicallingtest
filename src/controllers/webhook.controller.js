@@ -1,4 +1,4 @@
-// webhook.controller.js - AISensy + Janus + Asterisk + Vapi Integration
+// webhook.controller.js - FINAL WORKING VERSION
 import axios from 'axios';
 import { createRequire } from 'module';
 
@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 
 let RTCPeerConnection = null;
 let RTCSessionDescription = null;
+
 try {
   const wrtc = require('wrtc');
   RTCPeerConnection = wrtc.RTCPeerConnection;
@@ -17,18 +18,16 @@ try {
 const pcStore = new Map();
 
 // ===== CONFIGURATION =====
-// const JANUS_SERVER = 'http://localhost:8089/janus';
 const JANUS_SERVER = 'http://3.108.237.114:8089/janus';
 const ASTERISK_SIP = 'sip:172.31.1.192:5060';
-const VAPI_EXTENSION = 'mywhatsappbot'; // From pjsip.conf
+const VAPI_EXTENSION = 'mywhatsappbot';
 
-// Asterisk ARI (kept for compatibility)
+// Asterisk ARI (for fallback if needed)
 const ASTERISK_HOST = '3.108.237.114';
 const ASTERISK_ARI_PORT = '8088';
 const ASTERISK_ARI_USER = 'asterisk';
 const ASTERISK_ARI_PASS = 'SecurePass123';
 const ASTERISK_ARI_URL = `http://${ASTERISK_HOST}:${ASTERISK_ARI_PORT}/ari`;
-const ASTERISK_AUTH = Buffer.from(`${ASTERISK_ARI_USER}:${ASTERISK_ARI_PASS}`).toString('base64');
 
 const VERIFY_TOKEN = 'my_secret_verify_token_12345';
 
@@ -43,7 +42,7 @@ function randomString(len = 12) {
 
 async function waitForIceGatheringComplete(pc, timeoutMs = 2000) {
   if (!pc || pc.iceGatheringState === 'complete') return;
-
+  
   await Promise.race([
     new Promise((resolve) => {
       const onState = () => {
@@ -61,25 +60,18 @@ async function waitForIceGatheringComplete(pc, timeoutMs = 2000) {
   ]);
 }
 
-async function pollJanusEvent(sessionId, timeout = 10000) {
-  const startTime = Date.now();
-  
-  while (Date.now() - startTime < timeout) {
-    try {
-      const response = await axios.get(`${JANUS_SERVER}/${sessionId}?maxev=1`);
-      const event = response.data;
-      
-      if (event.jsep || event.plugindata?.data?.result) {
-        return event;
-      }
-      
-      await new Promise(resolve => setTimeout(resolve, 200));
-    } catch (error) {
-      console.error('Janus poll error:', error.message);
+async function pollJanusEvent(sessionId, timeout = 1000) {
+  try {
+    const response = await axios.get(`${JANUS_SERVER}/${sessionId}?maxev=1`, {
+      timeout: timeout
+    });
+    return response.data;
+  } catch (error) {
+    if (error.code === 'ECONNABORTED' || error.response?.status === 404) {
+      return null;
     }
+    throw error;
   }
-  
-  return null;
 }
 
 // ===== JANUS INTEGRATION FUNCTIONS =====
@@ -90,7 +82,7 @@ async function createJanusSession(callId) {
   const response = await axios.post(JANUS_SERVER, {
     janus: 'create',
     transaction: randomString()
-  });
+  }, { timeout: 10000 });
   
   const sessionId = response.data.data.id;
   console.log(`[${callId}] ✅ Janus session: ${sessionId}`);
@@ -105,7 +97,7 @@ async function attachSipPlugin(callId, sessionId) {
     janus: 'attach',
     plugin: 'janus.plugin.sip',
     transaction: randomString()
-  });
+  }, { timeout: 10000 });
   
   const handleId = response.data.data.id;
   console.log(`[${callId}] ✅ SIP handle: ${handleId}`);
@@ -114,44 +106,33 @@ async function attachSipPlugin(callId, sessionId) {
 }
 
 async function registerToAsterisk(callId, sessionId, handleId) {
-  console.log(`[${callId}] 📝 Registering to Asterisk...`);
+  console.log(`[${callId}] 📝 Registering to Asterisk as guest...`);
   
-  await axios.post(`${JANUS_SERVER}/${sessionId}/${handleId}`, {
+  const response = await axios.post(`${JANUS_SERVER}/${sessionId}/${handleId}`, {
     janus: 'message',
     transaction: randomString(),
     body: {
       request: 'register',
       type: 'guest',
-      username: `${ASTERISK_SIP}/aisensy-${callId.substring(0, 8)}`,
-      authuser: 'janus',
-      secret: 'januspassword',
-      proxy: ASTERISK_SIP,
-      send_register: true
+      proxy: ASTERISK_SIP
+      // No send_register, username, authuser, or secret for guest mode
     }
-  });
+  }, { timeout: 10000 });
   
-  console.log(`[${callId}] ⏳ Waiting for registration...`);
+  console.log(`[${callId}] ✅ Guest registration sent (ack:`, response.data.janus, ')');
   
-  let attempts = 0;
-  while (attempts < 15) {
-    const event = await pollJanusEvent(sessionId, 1000);
-    
-    if (event?.plugindata?.data?.result?.event === 'registered') {
-      console.log(`[${callId}] ✅ Registered to Asterisk`);
-      return true;
-    }
-    
-    attempts++;
-    await new Promise(r => setTimeout(r, 400));
-  }
+  // Guest mode doesn't require waiting for registration confirmation
+  // Just give it a moment to process
+  await new Promise(r => setTimeout(r, 500));
   
-  throw new Error('Asterisk registration timeout');
+  return true;
 }
 
 async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
-  console.log(`[${callId}] 📞 Making call via Janus...`);
+  console.log(`[${callId}] 📞 Making call via Janus to Vapi...`);
+  console.log(`[${callId}] 📍 Target: sip:${VAPI_EXTENSION}@172.31.1.192:5060`);
   
-  await axios.post(`${JANUS_SERVER}/${sessionId}/${handleId}`, {
+  const response = await axios.post(`${JANUS_SERVER}/${sessionId}/${handleId}`, {
     janus: 'message',
     transaction: randomString(),
     body: {
@@ -162,32 +143,44 @@ async function makeJanusCall(callId, sessionId, handleId, sdpOffer) {
       type: 'offer',
       sdp: sdpOffer
     }
-  });
+  }, { timeout: 10000 });
   
-  console.log(`[${callId}] 📤 Call request sent, waiting for answer...`);
+  console.log(`[${callId}] 📤 Call initiated (ack:`, response.data.janus, '), waiting for answer...');
   
+  // Poll for SDP answer
   let attempts = 0;
-  while (attempts < 30) {
+  while (attempts < 40) { // 40 attempts * 300ms = 12 seconds
     const event = await pollJanusEvent(sessionId, 500);
     
     if (event?.jsep?.type === 'answer') {
-      console.log(`[${callId}] ✅ Got SDP answer`);
+      console.log(`[${callId}] ✅ Got SDP answer from Vapi!`);
+      console.log(`[${callId}] 📏 SDP answer length: ${event.jsep.sdp.length} bytes`);
       return event.jsep.sdp;
     }
     
     if (event?.plugindata?.data?.result?.event === 'accepted') {
-      console.log(`[${callId}] 📞 Call accepted`);
+      console.log(`[${callId}] 📞 Call accepted by Vapi`);
+    }
+    
+    if (event?.plugindata?.data?.result?.event === 'progress') {
+      console.log(`[${callId}] 📞 Call in progress...`);
+    }
+    
+    if (event?.plugindata?.data?.result?.event === 'proceeding') {
+      console.log(`[${callId}] 📞 Call proceeding...`);
     }
     
     if (event?.plugindata?.data?.result?.event === 'hangup') {
-      throw new Error('Call rejected');
+      const reason = event?.plugindata?.data?.result?.reason || 'unknown';
+      const code = event?.plugindata?.data?.result?.code || 'none';
+      throw new Error(`Call hangup: ${reason} (code: ${code})`);
     }
     
     attempts++;
     await new Promise(r => setTimeout(r, 300));
   }
   
-  throw new Error('Call timeout - no answer');
+  throw new Error('Call timeout - no answer from Vapi after 12 seconds');
 }
 
 async function hangupJanusCall(callId, sessionId, handleId) {
@@ -198,10 +191,23 @@ async function hangupJanusCall(callId, sessionId, handleId) {
       janus: 'message',
       transaction: randomString(),
       body: { request: 'hangup' }
-    });
+    }, { timeout: 5000 });
+    
     console.log(`[${callId}] ✅ Hangup sent`);
   } catch (error) {
-    console.error(`[${callId}] ⚠️ Hangup error:`, error.message);
+    console.error(`[${callId}] ⚠️  Hangup error:`, error.message);
+  }
+  
+  // Destroy session
+  try {
+    await axios.post(`${JANUS_SERVER}/${sessionId}`, {
+      janus: 'destroy',
+      transaction: randomString()
+    }, { timeout: 5000 });
+    
+    console.log(`[${callId}] 🧹 Session destroyed`);
+  } catch (error) {
+    console.error(`[${callId}] ⚠️  Session destroy error:`, error.message);
   }
 }
 
@@ -211,11 +217,11 @@ export function getVerify(req, res) {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-
+  
   if (mode === 'subscribe' && token && token === VERIFY_TOKEN) {
     return res.status(200).send(challenge);
   }
-
+  
   return res.status(200).json({
     method: 'GET',
     path: req.path,
@@ -230,17 +236,17 @@ export async function initiateCall(req, res) {
     const apiKey = req.body?.apiKey;
     const projectId = req.body?.projectId;
     const opaqueId = req.body?.opaqueId || `call-${Date.now()}`;
-
+    
     if (!to || !apiKey || !projectId) {
       return res.status(400).json({ message: 'to, apiKey, projectId required' });
     }
-
+    
     if (!RTCPeerConnection) {
       return res.status(501).json({ 
         message: "Server WebRTC not available. Install 'wrtc' to enable." 
       });
     }
-
+    
     const pc = new RTCPeerConnection({
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
     });
@@ -248,15 +254,14 @@ export async function initiateCall(req, res) {
     pc.addTransceiver('audio', { direction: 'sendrecv' });
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-
     pcStore.set(opaqueId, pc);
-
+    
     const payload = {
       to,
       sdp: pc.localDescription.sdp,
       biz_opaque_callback_data: opaqueId,
     };
-
+    
     const response = await axios.post(
       'https://apis.aisensy.com/project-apis/v1/call/initiate',
       payload,
@@ -269,7 +274,7 @@ export async function initiateCall(req, res) {
         timeout: 15000,
       },
     );
-
+    
     return res.status(200).json({ 
       success: true, 
       opaqueId, 
@@ -286,25 +291,22 @@ export async function initiateCall(req, res) {
 
 export async function postWebhook(req, res) {
   const timestamp = new Date().toISOString();
-  console.log('\n========================================');
-  console.log(`🔔 WEBHOOK RECEIVED - ${timestamp}`);
-  console.log('========================================');
-  console.log('📋 Headers:', JSON.stringify(req.headers, null, 2));
-  console.log('📦 Body:', JSON.stringify(req.body, null, 2));
-  console.log('🔗 URL:', req.url);
-  console.log('🌐 Method:', req.method);
-  console.log('========================================\n');
-
-  console.log('\n🔔 ========== AISENSY WEBHOOK ==========');
-  console.log('Headers:', req.headers);
-  console.log('Body:', JSON.stringify(req.body, null, 2));
-
+  
+  console.log('\n' + '='.repeat(80));
+  console.log(`🔔 WEBHOOK RECEIVED @ ${timestamp}`);
+  console.log('='.repeat(80));
+  console.log('📋 Method:', req.method);
+  console.log('📋 URL:', req.url);
+  console.log('📋 Path:', req.path);
+  console.log('📦 Body Keys:', Object.keys(req.body || {}));
+  console.log('='.repeat(80) + '\n');
+  
   const body = req.body;
   const topic = body?.topic;
   const callId = body?.data?.wa_call_id;
   const from = body?.data?.from;
   const opaqueId = body?.data?.biz_opaque_callback_data || body?.data?.opaque_id;
-
+  
   try {
     // ===== HANDLE INBOUND WHATSAPP CALL =====
     const waCalls = body?.entry?.[0]?.changes?.[0]?.value?.calls;
@@ -317,34 +319,36 @@ export async function postWebhook(req, res) {
       const sdpType = first?.session?.sdp_type;
       const inboundCallId = first?.id;
       const callerNumber = first?.from;
-
+      
       console.log('📞 Call Event:', {
-        inboundCallId,
+        inboundCallId: inboundCallId?.substring(0, 30) + '...',
         event,
         direction,
         sdpType,
         from: callerNumber,
         sdpLength: sessionSdp?.length || 0
       });
-
+      
       // ===== PROCESS INCOMING CALL WITH SDP OFFER =====
       if (event === 'connect' && sdpType === 'offer' && sessionSdp) {
-        console.log(`\n[${inboundCallId}] 🚀 PROCESSING WHATSAPP CALL VIA JANUS`);
-        console.log(`[${inboundCallId}] Path: WhatsApp → Janus → Asterisk → Vapi`);
-
+        console.log(`\n[${inboundCallId?.substring(0, 20)}...] 🚀 PROCESSING WHATSAPP CALL VIA JANUS`);
+        console.log(`[${inboundCallId?.substring(0, 20)}...] 🛣️  Path: WhatsApp → Janus → Asterisk → Vapi`);
+        
+        const shortId = inboundCallId?.substring(0, 20) + '...';
+        
         try {
           // Step 1: Create Janus session
-          const sessionId = await createJanusSession(inboundCallId);
+          const sessionId = await createJanusSession(shortId);
           
           // Step 2: Attach SIP plugin
-          const handleId = await attachSipPlugin(inboundCallId, sessionId);
+          const handleId = await attachSipPlugin(shortId, sessionId);
           
-          // Step 3: Register to Asterisk
-          await registerToAsterisk(inboundCallId, sessionId, handleId);
+          // Step 3: Register to Asterisk as guest
+          await registerToAsterisk(shortId, sessionId, handleId);
           
           // Step 4: Make call with SDP offer
           const sdpAnswer = await makeJanusCall(
-            inboundCallId, 
+            shortId, 
             sessionId, 
             handleId, 
             sessionSdp
@@ -358,34 +362,43 @@ export async function postWebhook(req, res) {
             startTime: new Date()
           });
           
-          console.log(`[${inboundCallId}] ✅ CALL BRIDGED SUCCESSFULLY!`);
-          console.log(`[${inboundCallId}] 🎉 Bidirectional audio active`);
+          console.log(`[${shortId}] ✅ CALL BRIDGED SUCCESSFULLY!`);
+          console.log(`[${shortId}] 🎉 Bidirectional audio should now be active`);
+          console.log(`[${shortId}] 📊 Flow: WhatsApp ↔ AISensy ↔ Janus ↔ Asterisk ↔ Vapi`);
           
           // Return SDP answer to AISensy
           return res.status(200).json({ 
-            ok: true, 
+            success: true,
             inboundCallId, 
             direction, 
             event,
             sdpAnswer: sdpAnswer,
             bridgeType: 'janus-sip',
-            asteriskBridged: true,
-            vapiConnected: true
+            timestamp: new Date().toISOString()
           });
-
-        } catch (janusError) {
-          console.error(`[${inboundCallId}] ❌ JANUS BRIDGE FAILED:`, janusError.message);
           
-          // Fallback: Generate SDP answer without bridge (for testing)
+        } catch (janusError) {
+          console.error(`[${shortId}] ❌ JANUS BRIDGE FAILED:`, janusError.message);
+          console.error(`[${shortId}] 📋 Error details:`, janusError.response?.data || janusError.stack);
+          
+          // Cleanup on error
+          if (janusSessions.has(inboundCallId)) {
+            const session = janusSessions.get(inboundCallId);
+            await hangupJanusCall(shortId, session.sessionId, session.handleId);
+            janusSessions.delete(inboundCallId);
+          }
+          
+          // Try fallback SDP answer (at least establishes WebRTC, even if not bridged)
           if (RTCPeerConnection && RTCSessionDescription) {
             try {
-              console.log(`[${inboundCallId}] ⚠️  Attempting fallback SDP answer...`);
+              console.log(`[${shortId}] ⚠️  Attempting fallback SDP answer...`);
               
               const pc = new RTCPeerConnection({
                 iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
               });
               
               pc.addTransceiver('audio', { direction: 'sendrecv' });
+              
               await pc.setRemoteDescription(
                 new RTCSessionDescription({ type: 'offer', sdp: sessionSdp })
               );
@@ -393,45 +406,48 @@ export async function postWebhook(req, res) {
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               await waitForIceGatheringComplete(pc, 2000);
-
-              console.log(`[${inboundCallId}] ⚠️  Returning fallback SDP (no Janus bridge)`);
+              
+              console.log(`[${shortId}] ⚠️  Returning fallback SDP (no Janus bridge)`);
               
               return res.status(200).json({ 
-                ok: true, 
+                success: true,
                 inboundCallId,
                 sdpAnswer: pc.localDescription?.sdp,
-                bridgeType: 'fallback',
+                bridgeType: 'fallback-webrtc-only',
                 janusError: janusError.message,
                 warning: 'Call connected but not bridged to Vapi'
               });
               
             } catch (sdpError) {
-              console.error(`[${inboundCallId}] ❌ Fallback also failed:`, sdpError.message);
+              console.error(`[${shortId}] ❌ Fallback also failed:`, sdpError.message);
             }
           }
-
+          
           return res.status(500).json({
+            success: false,
             error: 'Failed to bridge call',
-            janusError: janusError.message
+            janusError: janusError.message,
+            inboundCallId
           });
         }
       }
       
       // ===== HANDLE CALL DISCONNECT =====
       if (event === 'disconnect' || event === 'terminated') {
-        console.log(`\n[${inboundCallId}] 📴 CALL ENDED`);
+        const shortId = inboundCallId?.substring(0, 20) + '...';
+        console.log(`\n[${shortId}] 📴 CALL ENDED`);
         
         const janusSession = janusSessions.get(inboundCallId);
         
         if (janusSession) {
           await hangupJanusCall(
-            inboundCallId, 
+            shortId, 
             janusSession.sessionId, 
             janusSession.handleId
           );
           
           const duration = Math.floor((Date.now() - janusSession.startTime.getTime()) / 1000);
-          console.log(`[${inboundCallId}] ⏱️ Duration: ${duration}s`);
+          console.log(`[${shortId}] ⏱️  Duration: ${duration}s`);
           
           janusSessions.delete(inboundCallId);
         }
@@ -444,28 +460,29 @@ export async function postWebhook(req, res) {
         }
         
         return res.status(200).json({
-          ok: true,
+          success: true,
           event: 'terminated',
           inboundCallId
         });
       }
     }
+    
   } catch (e) {
-    console.error('❌ Webhook error:', e?.message || e);
-    console.error(e.stack);
+    console.error('❌ Webhook processing error:', e?.message || e);
+    console.error('📋 Stack:', e.stack);
   }
-
+  
   // ===== HANDLE OTHER EVENTS =====
   if (topic === 'call.connect') {
-    console.log('📞 Call connected:', { from, callId });
+    console.log('📞 Call connected (legacy):', { from, callId });
   }
-
+  
   if (topic === 'call.status') {
-    console.log('☎️ Call status:', body?.data?.status);
+    console.log('☎️  Call status:', body?.data?.status);
   }
-
+  
   if (topic === 'call.terminated') {
-    console.log('❌ Call terminated:', {
+    console.log('❌ Call terminated (legacy):', {
       recording: body?.data?.recording_url,
       transcript: body?.data?.transcript_url
     });
@@ -486,7 +503,7 @@ export async function postWebhook(req, res) {
       janusSessions.delete(callId);
     }
   }
-
+  
   // Handle SDP answer from AISensy (for outbound calls)
   try {
     const sdpAnswer = body?.data?.sdp || body?.data?.answer?.sdp || body?.sdp;
@@ -502,6 +519,6 @@ export async function postWebhook(req, res) {
   } catch (e) {
     console.error('❌ Error handling SDP answer:', e?.message || e);
   }
-
-  return res.status(200).json({ received: true });
+  
+  return res.status(200).json({ received: true, timestamp: new Date().toISOString() });
 }
