@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebRTC SIP Phone - Janus Gateway</title>
+    <meta charset="UTF-8">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/webrtc-adapter/8.2.2/adapter.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+        
+        h1 {
+            text-align: center;
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #6c757d;
+            font-size: 14px;
+            margin-bottom: 25px;
+        }
+        
+        .status {
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 10px;
+            font-weight: 600;
+            text-align: center;
+        }
+        
+        .status.disconnected { background: #f8d7da; color: #721c24; }
+        .status.connecting { background: #fff3cd; color: #856404; }
+        .status.registered { background: #d4edda; color: #155724; }
+        .status.calling { background: #d1ecf1; color: #0c5460; }
+        .status.incall { background: #d4edda; color: #155724; }
+        
+        .register-section {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .form-group {
+            margin-bottom: 15px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #495057;
+            font-weight: 600;
+            font-size: 14px;
+        }
+        
+        input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #dee2e6;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+        
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        .btn {
+            width: 100%;
+            padding: 15px;
+            font-size: 16px;
+            font-weight: 600;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 10px;
+        }
+        
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+        
+        .btn-primary:hover:not(:disabled) {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+        
+        .btn-danger:hover:not(:disabled) {
+            background: #c82333;
+        }
+        
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+        
+        .btn-success:hover:not(:disabled) {
+            background: #218838;
+        }
+        
+        .dialpad {
+            display: none;
+            margin: 20px 0;
+        }
+        
+        .dialpad.show {
+            display: block;
+        }
+        
+        .number-display {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            font-size: 24px;
+            font-weight: 600;
+            color: #495057;
+            margin-bottom: 15px;
+            min-height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .dial-buttons {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+        
+        .dial-btn {
+            padding: 20px;
+            font-size: 24px;
+            font-weight: 600;
+            background: #f8f9fa;
+            border: 2px solid #dee2e6;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        .dial-btn:hover {
+            background: #e9ecef;
+            transform: scale(1.05);
+        }
+        
+        .dial-btn:active {
+            transform: scale(0.95);
+        }
+        
+        .call-controls {
+            display: none;
+            margin-top: 20px;
+        }
+        
+        .call-controls.show {
+            display: block;
+        }
+        
+        audio {
+            width: 100%;
+            margin: 15px 0;
+            border-radius: 8px;
+        }
+        
+        .logs {
+            background: #2d2d2d;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 11px;
+            max-height: 250px;
+            overflow-y: auto;
+        }
+        
+        .logs div {
+            margin: 3px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📞 WebRTC SIP Phone</h1>
+        <div class="subtitle">via Janus Gateway + Asterisk</div>
+        
+        <div id="status" class="status disconnected">Not Connected</div>
+        
+        <!-- Registration Section -->
+        <div id="registerSection" class="register-section">
+            <div class="form-group">
+                <label>SIP Username</label>
+                <input type="text" id="sipUsername" value="1000" placeholder="e.g., 1000">
+            </div>
+            <div class="form-group">
+                <label>SIP Password</label>
+                <input type="password" id="sipPassword" value="pass1000" placeholder="Password">
+            </div>
+            <div class="form-group">
+                <label>SIP Server</label>
+                <input type="text" id="sipServer" value="sip:172.31.1.192:5060" placeholder="sip:IP:PORT">
+            </div>
+            <button class="btn btn-primary" onclick="register()">📱 Register to Asterisk</button>
+        </div>
+        
+        <!-- Dialpad Section -->
+        <div id="dialpad" class="dialpad">
+            <div class="number-display" id="numberDisplay">Enter number...</div>
+            
+            <div class="dial-buttons">
+                <button class="dial-btn" onclick="dialDigit('1')">1</button>
+                <button class="dial-btn" onclick="dialDigit('2')">2</button>
+                <button class="dial-btn" onclick="dialDigit('3')">3</button>
+                <button class="dial-btn" onclick="dialDigit('4')">4</button>
+                <button class="dial-btn" onclick="dialDigit('5')">5</button>
+                <button class="dial-btn" onclick="dialDigit('6')">6</button>
+                <button class="dial-btn" onclick="dialDigit('7')">7</button>
+                <button class="dial-btn" onclick="dialDigit('8')">8</button>
+                <button class="dial-btn" onclick="dialDigit('9')">9</button>
+                <button class="dial-btn" onclick="dialDigit('*')">*</button>
+                <button class="dial-btn" onclick="dialDigit('0')">0</button>
+                <button class="dial-btn" onclick="dialDigit('#')">#</button>
+            </div>
+            
+            <button class="btn btn-success" onclick="makeCall()">📞 Call</button>
+            <button class="btn btn-danger" onclick="clearNumber()">Clear</button>
+        </div>
+        
+        <!-- Call Controls -->
+        <div id="callControls" class="call-controls">
+            <audio id="remoteAudio" autoplay controls></audio>
+            <button class="btn btn-danger" onclick="hangup()">📴 Hang Up</button>
+        </div>
+        
+        <button class="btn btn-danger" id="unregisterBtn" onclick="unregister()" style="display:none;">Disconnect</button>
+        
+        <!-- Logs -->
+        <div id="logs" class="logs"></div>
+    </div>
+
+    <script>
+        const JANUS_SERVER = "http://3.108.237.114:8089/janus";
+        
+        let janusSession = null;
+        let sipHandle = null;
+        let peerConnection = null;
+        let localStream = null;
+        let currentNumber = "";
+        let keepAliveInterval = null;
+        
+        function log(message) {
+            const logsDiv = document.getElementById('logs');
+            const timestamp = new Date().toLocaleTimeString();
+            logsDiv.innerHTML += `<div>[${timestamp}] ${message}</div>`;
+            logsDiv.scrollTop = logsDiv.scrollHeight;
+            console.log(message);
+        }
+        
+        function updateStatus(message, state) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = message;
+            statusDiv.className = 'status ' + state;
+            log('STATUS: ' + message);
+        }
+        
+        function dialDigit(digit) {
+            currentNumber += digit;
+            document.getElementById('numberDisplay').textContent = currentNumber || 'Enter number...';
+            log('Dialed: ' + digit);
+        }
+        
+        function clearNumber() {
+            currentNumber = "";
+            document.getElementById('numberDisplay').textContent = 'Enter number...';
+        }
+        
+        async function register() {
+            try {
+                const username = document.getElementById('sipUsername').value;
+                const password = document.getElementById('sipPassword').value;
+                const server = document.getElementById('sipServer').value;
+                
+                if (!username || !password || !server) {
+                    alert('Please fill in all fields');
+                    return;
+                }
+                
+                updateStatus('Connecting to Janus...', 'connecting');
+                log('=== Starting Registration ===');
+                
+                // Create Janus session
+                const sessionResp = await fetch(JANUS_SERVER, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        janus: 'create',
+                        transaction: randomString(12)
+                    })
+                });
+                
+                const sessionData = await sessionResp.json();
+                janusSession = sessionData.data.id;
+                log('✅ Janus session: ' + janusSession);
+                
+                // Attach to SIP plugin
+                const attachResp = await fetch(`${JANUS_SERVER}/${janusSession}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        janus: 'attach',
+                        plugin: 'janus.plugin.sip',
+                        transaction: randomString(12)
+                    })
+                });
+                
+                const attachData = await attachResp.json();
+                sipHandle = attachData.data.id;
+                log('✅ SIP plugin attached: ' + sipHandle);
+                
+                updateStatus('Registering to Asterisk...', 'connecting');
+                
+                // Register to SIP server
+                const registerResp = await fetch(`${JANUS_SERVER}/${janusSession}/${sipHandle}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        janus: 'message',
+                        transaction: randomString(12),
+                        body: {
+                            request: 'register',
+                            type: 'guest',
+                            username: server + '/' + username,
+                            authuser: username,
+                            secret: password,
+                            proxy: server
+                        }
+                    })
+                });
+                
+                const registerData = await registerResp.json();
+                log('Register response: ' + JSON.stringify(registerData));
+                
+                // Poll for registration result
+                let registered = false;
+                for (let i = 0; i < 10; i++) {
+                    await new Promise(r => setTimeout(r, 500));
+                    
+                    const eventResp = await fetch(`${JANUS_SERVER}/${janusSession}?maxev=1`);
+                    const eventData = await eventResp.json();
+                    
+                    if (eventData.plugindata?.data?.result?.event === 'registered') {
+                        registered = true;
+                        break;
+                    }
+                }
+                
+                if (registered) {
+                    updateStatus('✅ Registered to Asterisk as ' + username, 'registered');
+                    document.getElementById('registerSection').style.display = 'none';
+                    document.getElementById('dialpad').classList.add('show');
+                    document.getElementById('unregisterBtn').style.display = 'block';
+                    
+                    // Keep-alive
+                    keepAliveInterval = setInterval(() => {
+                        fetch(`${JANUS_SERVER}/${janusSession}`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                janus: 'keepalive',
+                                transaction: randomString(12)
+                            })
+                        }).catch(e => log('Keep-alive failed'));
+                    }, 30000);
+                } else {
+                    throw new Error('Registration failed - check credentials');
+                }
+                
+            } catch (error) {
+                updateStatus('❌ Error: ' + error.message, 'disconnected');
+                log('ERROR: ' + error.message);
+            }
+        }
+        
+        async function makeCall() {
+            if (!currentNumber) {
+                alert('Enter a number first');
+                return;
+            }
+            
+            try {
+                updateStatus('Calling ' + currentNumber + '...', 'calling');
+                log('=== Making Call to ' + currentNumber + ' ===');
+                
+                // Get user media
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    audio: true,
+                    video: false
+                });
+                
+                log('✅ Got local media stream');
+                
+                // Create peer connection
+                peerConnection = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+                
+                localStream.getTracks().forEach(track => {
+                    peerConnection.addTrack(track, localStream);
+                });
+                
+                peerConnection.ontrack = async (event) => {
+                    log('✅ Received remote audio stream');
+                    const audioElement = document.getElementById('remoteAudio');
+                    audioElement.srcObject = event.streams[0];
+                    audioElement.volume = 1.0;
+                    try {
+                        await audioElement.play();
+                    } catch (e) {
+                        log('Audio autoplay blocked, click play button');
+                    }
+                };
+                
+                // Create offer
+                const offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+                
+                // Wait for ICE gathering
+                await new Promise(resolve => {
+                    if (peerConnection.iceGatheringState === 'complete') {
+                        resolve();
+                    } else {
+                        const checkState = () => {
+                            if (peerConnection.iceGatheringState === 'complete') {
+                                peerConnection.removeEventListener('icegatheringstatechange', checkState);
+                                resolve();
+                            }
+                        };
+                        peerConnection.addEventListener('icegatheringstatechange', checkState);
+                        setTimeout(resolve, 3000);
+                    }
+                });
+                
+                // Send call request
+                const callResp = await fetch(`${JANUS_SERVER}/${janusSession}/${sipHandle}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        janus: 'message',
+                        transaction: randomString(12),
+                        body: {
+                            request: 'call',
+                            uri: 'sip:' + currentNumber + '@172.31.1.192:5060'
+                        },
+                        jsep: {
+                            type: 'offer',
+                            sdp: peerConnection.localDescription.sdp
+                        }
+                    })
+                });
+                
+                const callData = await callResp.json();
+                log('Call response: ' + JSON.stringify(callData));
+                
+                // Poll for answer
+                let answer = null;
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(r => setTimeout(r, 300));
+                    
+                    const eventResp = await fetch(`${JANUS_SERVER}/${janusSession}?maxev=1`);
+                    const eventData = await eventResp.json();
+                    
+                    if (eventData.jsep) {
+                        answer = eventData.jsep;
+                        break;
+                    }
+                    
+                    if (eventData.plugindata?.data?.result?.event === 'accepted') {
+                        updateStatus('📞 Call connected!', 'incall');
+                    }
+                }
+                
+                if (answer) {
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+                    log('✅ Call established');
+                    updateStatus('📞 In call with ' + currentNumber, 'incall');
+                    document.getElementById('dialpad').classList.remove('show');
+                    document.getElementById('callControls').classList.add('show');
+                } else {
+                    throw new Error('No answer received');
+                }
+                
+            } catch (error) {
+                updateStatus('❌ Call failed: ' + error.message, 'registered');
+                log('ERROR: ' + error.message);
+                if (localStream) {
+                    localStream.getTracks().forEach(t => t.stop());
+                }
+                if (peerConnection) {
+                    peerConnection.close();
+                }
+            }
+        }
+        
+        async function hangup() {
+            log('=== Hanging up ===');
+            
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+            
+            if (localStream) {
+                localStream.getTracks().forEach(t => t.stop());
+                localStream = null;
+            }
+            
+            // Send hangup to Janus
+            if (janusSession && sipHandle) {
+                await fetch(`${JANUS_SERVER}/${janusSession}/${sipHandle}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        janus: 'message',
+                        transaction: randomString(12),
+                        body: { request: 'hangup' }
+                    })
+                });
+            }
+            
+            document.getElementById('callControls').classList.remove('show');
+            document.getElementById('dialpad').classList.add('show');
+            clearNumber();
+            updateStatus('✅ Registered to Asterisk', 'registered');
+        }
+        
+        function unregister() {
+            if (keepAliveInterval) {
+                clearInterval(keepAliveInterval);
+            }
+            
+            document.getElementById('registerSection').style.display = 'block';
+            document.getElementById('dialpad').classList.remove('show');
+            document.getElementById('unregisterBtn').style.display = 'none';
+            updateStatus('Not Connected', 'disconnected');
+            
+            janusSession = null;
+            sipHandle = null;
+            log('=== Disconnected ===');
+        }
+        
+        function randomString(len) {
+            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+            let result = '';
+            for (let i = 0; i < len; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        }
+        
+        log('📞 SIP Phone ready');
+        log('Janus Server: ' + JANUS_SERVER);
+    </script>
+</body>
+</html>
