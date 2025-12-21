@@ -81,7 +81,7 @@ app.post('/webhook', (req, res) => {
 function verifyMetaSignatureIfPresent(req) {
   // Meta sends X-Hub-Signature-256 header as sha256=hex
   const sigHeader = req.header('x-hub-signature-256');
-  const appSecret = process.env.APP_SECRET; // Optional: set if you want signature verification
+  const appSecret = process.env.APP_SECRET; // Optional: set if you want signature verificatio
 
   if (!sigHeader || !appSecret) return; // nothing to verify
 
