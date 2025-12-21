@@ -285,6 +285,16 @@ export async function initiateCall(req, res) {
 }
 
 export async function postWebhook(req, res) {
+  const timestamp = new Date().toISOString();
+  console.log('\n========================================');
+  console.log(`🔔 WEBHOOK RECEIVED - ${timestamp}`);
+  console.log('========================================');
+  console.log('📋 Headers:', JSON.stringify(req.headers, null, 2));
+  console.log('📦 Body:', JSON.stringify(req.body, null, 2));
+  console.log('🔗 URL:', req.url);
+  console.log('🌐 Method:', req.method);
+  console.log('========================================\n');
+
   console.log('\n🔔 ========== AISENSY WEBHOOK ==========');
   console.log('Headers:', req.headers);
   console.log('Body:', JSON.stringify(req.body, null, 2));

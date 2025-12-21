@@ -129,27 +129,40 @@ app.get('/', (req, res) => {
       </div>
       
       <script>
-        function testHealth() {
+        async function testHealth() {
           showResult('Testing /health endpoint...');
-          fetch('/health')
-            .then(r => r.json())
-            .then(data => showResult('✅ Health Check:\n' + JSON.stringify(data, null, 2)))
-            .catch(err => showResult('❌ Error: ' + err.message));
+          try {
+            const response = await fetch('/health');
+            const data = await response.json();
+            showResult('✅ Health Check:\n' + JSON.stringify(data, null, 2));
+          } catch (err) {
+            showResult('❌ Error: ' + err.message);
+          }
         }
         
-        function testJanus() {
+        async function testJanus() {
           showResult('Testing Janus connection from server...');
-          fetch('/test/janus')
-            .then(r => r.json())
-            .then(data => showResult('✅ Janus Test:\n' + JSON.stringify(data, null, 2)))
-            .catch(err => showResult('❌ Error: ' + err.message));
+          try {
+            const response = await fetch('/test/janus');
+            const data = await response.json();
+            showResult('✅ Janus Test:\n' + JSON.stringify(data, null, 2));
+          } catch (err) {
+            showResult('❌ Error: ' + err.message);
+          }
         }
         
         function showResult(text) {
           const el = document.getElementById('result');
-          el.textContent = text;
-          el.style.display = 'block';
+          if (el) {
+            el.textContent = text;
+            el.style.display = 'block';
+          }
         }
+        
+        // Auto-test on page load
+        window.addEventListener('DOMContentLoaded', () => {
+          console.log('Page loaded - ready for testing');
+        });
       </script>
     </body>
     </html>
@@ -209,6 +222,95 @@ app.post('/test/webhook', (req, res) => {
     message: 'Webhook is working!',
     body: req.body,
   });
+});
+
+app.post('/test/simulate-call', async (req, res) => {
+  console.log('\n🧪 SIMULATING AISENSY CALL...\n');
+
+  const testPayload = {
+    entry: [
+      {
+        changes: [
+          {
+            value: {
+              calls: [
+                {
+                  id: 'test-call-' + Date.now(),
+                  from: req.body.phoneNumber || '919619297739',
+                  event: 'connect',
+                  direction: 'inbound',
+                  session: {
+                    sdp_type: 'offer',
+                    sdp: `v=0
+o=- ${Date.now()} ${Date.now()} IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS test-stream
+m=audio 9 UDP/TLS/RTP/SAVPF 111 63 103 104 9 0 8 106 105 13 110 112 113 126
+c=IN IP4 127.0.0.1
+a=rtcp:9 IN IP4 0.0.0.0
+a=ice-ufrag:test
+a=ice-pwd:testpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00
+a=setup:actpass
+a=mid:0
+a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level
+a=sendrecv
+a=msid:test-stream audio-track
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=rtcp-fb:111 transport-cc
+a=fmtp:111 minptime=10;useinbandfec=1
+a=rtpmap:63 red/48000/2
+a=fmtp:63 111/111
+a=rtpmap:103 ISAC/16000
+a=rtpmap:104 ISAC/32000
+a=rtpmap:9 G722/8000
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:106 CN/32000
+a=rtpmap:105 CN/16000
+a=rtpmap:13 CN/8000
+a=rtpmap:110 telephone-event/48000
+a=rtpmap:112 telephone-event/32000
+a=rtpmap:113 telephone-event/16000
+a=rtpmap:126 telephone-event/8000
+a=ssrc:1234567890 cname:test-cname
+`,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  try {
+    const response = await axios.post(
+      'http://localhost:' + (process.env.PORT || 3000) + '/webhook/aisensy',
+      testPayload,
+      {
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+
+    res.json({
+      success: true,
+      message: 'Test call simulated successfully',
+      webhookResponse: response.data,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message,
+      details: error.response?.data,
+    });
+  }
 });
 
 // Routes

@@ -10,6 +10,7 @@ router.get('/', getVerify);
 router.post('/initiate', initiateCall);
 
 // Generic receiver
+router.post('/aisensy', postWebhook);
 router.post('/', postWebhook);
 
 export default router;
